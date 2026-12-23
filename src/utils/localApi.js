@@ -56,6 +56,14 @@ function normalizePhone(input) {
   return digits;
 }
 
+// Hides the middle of a phone number so it can be shown on the public board
+// without revealing the full contact number (e.g. "017•••••87").
+export function maskPhone(input) {
+  const digits = String(input || '').replace(/[^0-9]/g, '');
+  if (digits.length <= 4) return '••••••••';
+  return `${digits.slice(0, 3)}•••••${digits.slice(-2)}`;
+}
+
 function clampDurationHours(raw, fallback = 24) {
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
@@ -72,6 +80,7 @@ function toPublicUser(user) {
     district: user.district,
     upazila: user.upazila,
     isDonor: user.isDonor,
+    verificationStatus: user.verificationStatus || 'unverified',
     createdAt: user.createdAt,
   };
 }
@@ -82,6 +91,53 @@ function sanitizeImageDataUrl(url) {
   if (trimmed.startsWith('data:image/') && trimmed.length <= 2_500_000) return trimmed;
   if (trimmed.startsWith('https://') && trimmed.length <= 500) return trimmed;
   return undefined;
+}
+
+// Builds the optional verification payload from a user/donor submission.
+// A member may submit an NID (number and/or photo) and/or a previous donation
+// proof photo — any one of them is enough, both are allowed, none is required.
+function deriveVerification(body) {
+  const nidNumber = typeof body.nidNumber === 'string' ? body.nidNumber.trim().slice(0, 40) : undefined;
+  const nidPhotoUrl = sanitizeImageDataUrl(body.nidPhotoUrl);
+  const donationProofUrl = sanitizeImageDataUrl(body.donationProofUrl);
+  const verificationNote =
+    typeof body.verificationNote === 'string' ? body.verificationNote.trim().slice(0, 300) || undefined : undefined;
+
+  const hasAny = Boolean(nidNumber || nidPhotoUrl || donationProofUrl);
+  let documentType;
+  if (nidPhotoUrl && donationProofUrl) documentType = 'both';
+  else if (nidPhotoUrl || nidNumber) documentType = 'nid';
+  else if (donationProofUrl) documentType = 'donation_proof';
+
+  return {
+    nidNumber,
+    nidPhotoUrl,
+    donationProofUrl,
+    verificationNote,
+    documentType,
+    documentUrl: nidPhotoUrl || donationProofUrl || undefined,
+    verificationStatus: hasAny ? 'pending' : 'unverified',
+  };
+}
+
+// Bangladeshi NID numbers are 10, 13 or 17 digits long.
+function isValidNidNumber(value) {
+  return /^\d{10}$/.test(value) || /^\d{13}$/.test(value) || /^\d{17}$/.test(value);
+}
+
+// If a member submits any NID detail, BOTH the NID number and a clear NID card
+// photo are mandatory, and the number must be a valid Bangladeshi NID format.
+// This stops anyone from passing off a random photo or a half-filled NID.
+function validateNidInput(body) {
+  const rawNid = typeof body.nidNumber === 'string' ? body.nidNumber.trim() : '';
+  const nidPhotoUrl = sanitizeImageDataUrl(body.nidPhotoUrl);
+  if (!rawNid && !nidPhotoUrl) return { ok: true };
+
+  if (!rawNid || !isValidNidNumber(rawNid))
+    return { ok: false, error: 'সঠিক জাতীয় পরিচয়পত্র (NID) নম্বর দিন — ১০, ১৩ অথবা ১৭ ডিজিটের।' };
+  if (!nidPhotoUrl)
+    return { ok: false, error: 'NID নম্বরের সাথে NID কার্ডের স্পষ্ট ছবি আপলোড করা বাধ্যতামূলক।' };
+  return { ok: true };
 }
 
 // Lightweight non-cryptographic hash. The data never leaves this browser, so this
@@ -147,6 +203,7 @@ function buildSeed() {
     feedPosts: [],
     notifications: [],
     messages: [],
+    reports: [],
   };
 
   if (!SEED_DEMO_DATA) return db;
@@ -313,6 +370,7 @@ function loadDb() {
     if (!Array.isArray(existing.messages)) existing.messages = [];
     if (!Array.isArray(existing.feedPosts)) existing.feedPosts = [];
     if (!Array.isArray(existing.notifications)) existing.notifications = [];
+    if (!Array.isArray(existing.reports)) existing.reports = [];
     if (typeof existing.nextMemberSeq !== 'number' || existing.nextMemberSeq < 1001) existing.nextMemberSeq = 1001;
     return existing;
   }
@@ -410,6 +468,10 @@ export async function localApiRequest(url, options = {}) {
 
     const memberId = `RS-${db.nextMemberSeq}`;
     db.nextMemberSeq += 1;
+    const nidCheck = validateNidInput(body);
+    if (!nidCheck.ok) return fail(400, nidCheck.error);
+
+    const verification = deriveVerification(body);
     const newUser = {
       id: `user-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       memberId,
@@ -421,6 +483,12 @@ export async function localApiRequest(url, options = {}) {
       isDonor: joinAsDonor,
       createdAt: new Date().toISOString(),
       passwordHash: hashSecret(password),
+      nidNumber: verification.nidNumber,
+      nidPhotoUrl: verification.nidPhotoUrl,
+      donationProofUrl: verification.donationProofUrl,
+      verificationNote: verification.verificationNote,
+      documentType: verification.documentType,
+      verificationStatus: verification.verificationStatus,
     };
     db.users.push(newUser);
 
@@ -441,7 +509,13 @@ export async function localApiRequest(url, options = {}) {
         isAvailable: true,
         totalDonations: 0,
         isEmergencyReady: true,
-        verificationStatus: 'unverified',
+        verificationStatus: verification.verificationStatus,
+        documentType: verification.documentType,
+        documentUrl: verification.documentUrl,
+        nidNumber: verification.nidNumber,
+        nidPhotoUrl: verification.nidPhotoUrl,
+        donationProofUrl: verification.donationProofUrl,
+        documentNote: verification.verificationNote,
         photoUrl: sanitizeImageDataUrl(body.photoUrl),
         createdAt: new Date().toISOString(),
       };
@@ -520,6 +594,21 @@ export async function localApiRequest(url, options = {}) {
       feedPosts: db.feedPosts,
       notifications: db.notifications.slice(0, 60),
       messages: filterMessagesForUser(db, currentUser.id, isAdmin),
+      reports: isAdmin ? db.reports : [],
+    });
+  }
+
+  // ---- PUBLIC BOOTSTRAP (anonymous visitors, no login required) ----
+  // Phone numbers are masked here so the community board can be browsed
+  // without exposing contact numbers to scrapers. Real numbers are only used
+  // internally when a logged-in member contacts someone through the site SMS.
+  if (method === 'GET' && path === '/api/public/bootstrap') {
+    pruneExpired(db);
+    saveDb(db);
+    return ok(200, {
+      donors: db.donors,
+      requests: db.requests.map(r => ({ ...r, contactPhone1: maskPhone(r.contactPhone1) })),
+      feedPosts: db.feedPosts.map(p => ({ ...p, authorPhone: maskPhone(p.authorPhone) })),
     });
   }
 
@@ -534,6 +623,10 @@ export async function localApiRequest(url, options = {}) {
     if (!name || !phone || !VALID_BLOOD_GROUPS.includes(bloodGroup))
       return fail(400, 'সঠিক নাম, ফোন এবং রক্তের গ্রুপ দিন।');
 
+    const nidCheck = validateNidInput(body);
+    if (!nidCheck.ok) return fail(400, nidCheck.error);
+
+    const donorVerification = deriveVerification(body);
     const newDonor = {
       id: `donor-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       userId: currentUser.id,
@@ -556,7 +649,16 @@ export async function localApiRequest(url, options = {}) {
       lastDonationDate: typeof body.lastDonationDate === 'string' ? body.lastDonationDate : undefined,
       totalDonations: typeof body.totalDonations === 'number' ? body.totalDonations : 0,
       isEmergencyReady: body.isEmergencyReady !== false,
-      verificationStatus: 'unverified',
+      verificationStatus:
+        donorVerification.verificationStatus === 'pending'
+          ? 'pending'
+          : currentUser.verificationStatus || 'unverified',
+      documentType: donorVerification.documentType,
+      documentUrl: donorVerification.documentUrl,
+      nidNumber: donorVerification.nidNumber,
+      nidPhotoUrl: donorVerification.nidPhotoUrl,
+      donationProofUrl: donorVerification.donationProofUrl,
+      documentNote: donorVerification.verificationNote,
       photoUrl: sanitizeImageDataUrl(body.photoUrl),
       bio: typeof body.bio === 'string' ? body.bio.trim().slice(0, 300) : undefined,
       createdAt: new Date().toISOString(),
@@ -583,6 +685,8 @@ export async function localApiRequest(url, options = {}) {
     const donor = db.donors.find(d => d.id === donorVerifyMatch[1]);
     if (!donor) return fail(404, 'Donor not found');
     donor.verificationStatus = body.status === 'verified' ? 'verified' : 'unverified';
+    const linkedUser = db.users.find(u => u.id === donor.userId);
+    if (linkedUser) linkedUser.verificationStatus = donor.verificationStatus;
     if (donor.verificationStatus === 'verified') {
       db.notifications.unshift({
         id: `notif-${Date.now()}`,
@@ -635,6 +739,43 @@ export async function localApiRequest(url, options = {}) {
       } else if (typeof body.photoUrl === 'string') {
         const sanitized = sanitizeImageDataUrl(body.photoUrl);
         if (sanitized) donor.photoUrl = sanitized;
+      }
+      // Optional verification documents can be added or updated later.
+      const hasVerificationInput =
+        'nidNumber' in body ||
+        'nidPhotoUrl' in body ||
+        'donationProofUrl' in body ||
+        'verificationNote' in body;
+      if (hasVerificationInput) {
+        // Merge with what the donor already has so a partial update keeps the
+        // existing NID photo/number, then enforce the "both together" rule.
+        const mergedVerification = {
+          nidNumber: 'nidNumber' in body ? body.nidNumber : donor.nidNumber,
+          nidPhotoUrl: 'nidPhotoUrl' in body ? body.nidPhotoUrl : donor.nidPhotoUrl,
+          donationProofUrl: 'donationProofUrl' in body ? body.donationProofUrl : donor.donationProofUrl,
+          verificationNote: 'verificationNote' in body ? body.verificationNote : donor.documentNote,
+        };
+        const nidCheck = validateNidInput(mergedVerification);
+        if (!nidCheck.ok) return fail(400, nidCheck.error);
+
+        const v = deriveVerification(mergedVerification);
+        donor.nidNumber = v.nidNumber;
+        donor.nidPhotoUrl = v.nidPhotoUrl;
+        donor.donationProofUrl = v.donationProofUrl;
+        donor.documentNote = v.verificationNote;
+        donor.documentType = v.documentType;
+        donor.documentUrl = v.documentUrl;
+        if (v.verificationStatus === 'pending' && donor.verificationStatus !== 'verified')
+          donor.verificationStatus = 'pending';
+        const linkedUser = db.users.find(u => u.id === donor.userId);
+        if (linkedUser && donor.verificationStatus !== 'verified') {
+          linkedUser.verificationStatus =
+            v.verificationStatus === 'pending' ? 'pending' : linkedUser.verificationStatus || 'unverified';
+          linkedUser.documentType = v.documentType;
+          linkedUser.nidNumber = v.nidNumber;
+          linkedUser.nidPhotoUrl = v.nidPhotoUrl;
+          linkedUser.donationProofUrl = v.donationProofUrl;
+        }
       }
       saveDb(db);
       return ok(200, { donor });
@@ -1101,6 +1242,7 @@ export async function localApiRequest(url, options = {}) {
       recipientName,
       recipientPhone,
       body: text,
+      attachmentUrl: sanitizeImageDataUrl(body.attachmentUrl),
       readByRecipient: recipientId === currentUser.id,
       createdAt: new Date().toISOString(),
     };
@@ -1150,6 +1292,101 @@ export async function localApiRequest(url, options = {}) {
     db.notifications.unshift(notification);
     saveDb(db);
     return ok(201, { notification });
+  }
+
+  // ---- REPORTS (members report a scam/abuse to the admin with proof) ----
+  if (method === 'POST' && path === '/api/reports') {
+    const deny = requireUser();
+    if (deny) return deny;
+    const category =
+      typeof body.category === 'string' && body.category.trim() ? body.category.trim().slice(0, 60) : 'other';
+    const details = typeof body.details === 'string' ? body.details.trim().slice(0, 1000) : '';
+    const proofUrl = sanitizeImageDataUrl(body.proofUrl);
+    if (!details && !proofUrl)
+      return fail(400, 'অনুগ্রহ করে সমস্যার বিবরণ লিখুন অথবা একটি প্রমাণের ছবি যুক্ত করুন।');
+
+    const targetType = ['feed', 'request', 'donor', 'message', 'general'].includes(body.targetType)
+      ? body.targetType
+      : 'general';
+    const targetId = typeof body.targetId === 'string' ? body.targetId : undefined;
+    const targetLabel =
+      typeof body.targetLabel === 'string' ? body.targetLabel.trim().slice(0, 180) : undefined;
+
+    const report = {
+      id: `report-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      reporterId: currentUser.id,
+      reporterMemberId: currentUser.memberId,
+      reporterName: currentUser.name,
+      reporterPhone: currentUser.phone,
+      targetType,
+      targetId,
+      targetLabel,
+      category,
+      details,
+      proofUrl,
+      status: 'open',
+      adminNote: undefined,
+      createdAt: new Date().toISOString(),
+    };
+    db.reports.unshift(report);
+
+    // The report also arrives as an in-website SMS to the admin, with the proof
+    // image attached, so it can never be missed.
+    const summary = targetLabel ? `${category} — ${targetLabel}` : category;
+    const adminMsg = {
+      id: `sms-${Date.now()}-report`,
+      reportId: report.id,
+      senderId: currentUser.id,
+      senderMemberId: currentUser.memberId,
+      senderName: currentUser.name,
+      senderPhone: currentUser.phone,
+      senderBloodGroup: currentUser.bloodGroup,
+      recipientId: 'user-coordinator',
+      recipientMemberId: 'RS-1000',
+      recipientName: 'রক্তসেতু সমন্বয় কেন্দ্র (সাভার)',
+      recipientPhone: db.users.find(u => u.id === 'user-coordinator')?.phone,
+      body: details || `রিপোর্ট: ${summary}`,
+      attachmentUrl: proofUrl,
+      readByRecipient: false,
+      createdAt: new Date().toISOString(),
+    };
+    db.messages.push(adminMsg);
+
+    db.notifications.unshift({
+      id: `notif-${Date.now()}-report`,
+      title: `নতুন সতর্কবার্তা: ${category}`,
+      message: `${currentUser.name} (${currentUser.memberId})${targetLabel ? ` — ${targetLabel}` : ''}`,
+      type: 'abuse_report',
+      timestamp: 'এইমাত্র',
+      read: false,
+      linkId: report.id,
+    });
+    saveDb(db);
+    return ok(201, { report, message: adminMsg });
+  }
+
+  const reportMatch = path.match(/^\/api\/reports\/([^/]+)$/);
+  if (reportMatch) {
+    const deny = requireAdmin();
+    if (deny) return deny;
+    const idx = db.reports.findIndex(r => r.id === reportMatch[1]);
+    if (idx === -1) return fail(404, 'Report not found');
+    const report = db.reports[idx];
+
+    if (method === 'DELETE') {
+      db.reports.splice(idx, 1);
+      saveDb(db);
+      return ok(200, { ok: true });
+    }
+    if (method === 'PATCH') {
+      if (typeof body.status === 'string' && body.status.trim()) report.status = body.status.trim().slice(0, 20);
+      if ('adminNote' in body)
+        report.adminNote =
+          typeof body.adminNote === 'string' ? body.adminNote.trim().slice(0, 500) || undefined : undefined;
+      report.updatedAt = new Date().toISOString();
+      saveDb(db);
+      return ok(200, { report });
+    }
   }
 
   return fail(404, 'Not found');

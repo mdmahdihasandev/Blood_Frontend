@@ -1,13 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
+import { maskPhone } from '../utils/localApi';
 import { BANGLADESH_DISTRICTS } from '../data/bangladeshLocations';
 import {
   Send,
   Heart,
   HeartHandshake,
   Phone,
-  MessageCircle,
-  MessageSquare,
   MessageSquareText,
   MapPin,
   Clock,
@@ -15,12 +14,15 @@ import {
   Trash2,
   Droplets,
   MessageSquarePlus,
+  MessageCircle,
   Sparkles,
   Check,
   Pencil,
   Timer,
   Search,
   X,
+  ShieldAlert,
+  Lock,
   Infinity as InfinityIcon
 } from 'lucide-react';
 
@@ -50,6 +52,7 @@ export const BloodFeedSection = () => {
     toggleFeedPostStatus,
     deleteFeedPost,
     openSmsForFeedPost,
+    openReportDialog,
     showToast
   } = useApp();
 
@@ -105,6 +108,18 @@ export const BloodFeedSection = () => {
       }
     }
   }, [currentUser, postType]);
+
+  // Relative "time ago" label for feed comments
+  const timeAgo = (iso) => {
+    if (!iso) return '';
+    const diffMin = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+    if (diffMin < 1) return lang === 'bn' ? 'এইমাত্র' : 'just now';
+    if (diffMin < 60) return lang === 'bn' ? `${diffMin} মিনিট আগে` : `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return lang === 'bn' ? `${diffHr} ঘণ্টা আগে` : `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    return lang === 'bn' ? `${diffDay} দিন আগে` : `${diffDay}d ago`;
+  };
 
   const currentDistrictObj = BANGLADESH_DISTRICTS.find(d => d.nameEn === district);
   const upazilas = currentDistrictObj ? currentDistrictObj.upazilas : [];
@@ -261,13 +276,6 @@ export const BloodFeedSection = () => {
     } else {
       showToast(res.error || 'Error', 'error');
     }
-  };
-
-  const formatWaNumber = (phone) => {
-    const clean = phone.replace(/[^0-9]/g, '');
-    if (clean.startsWith('880')) return clean;
-    if (clean.startsWith('0')) return '88' + clean;
-    return '880' + clean;
   };
 
   const formatPostTime = (iso) => {
@@ -556,6 +564,14 @@ export const BloodFeedSection = () => {
                     placeholder="01XXXXXXXXX"
                     className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-none"
                   />
+                  <p className="flex items-center gap-1 mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                    <Lock className="w-3 h-3" />
+                    <span>
+                      {lang === 'bn'
+                        ? 'এই নম্বর পোস্টে গোপন থাকবে — অন্যেরা শুধু ভেতরের SMS দিয়ে যোগাযোগ করবে'
+                        : 'This number stays hidden on the post — others contact via in-website SMS only'}
+                    </span>
+                  </p>
                 </div>
               </div>
 
@@ -960,54 +976,111 @@ export const BloodFeedSection = () => {
                             )}
                           </button>
 
-                          <a
-                            href={`tel:${post.authorPhone}`}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold shadow-xs transition-colors"
-                          >
-                            <Phone className="w-3.5 h-3.5 text-rose-500" />
-                            <span>{post.authorPhone}</span>
-                          </a>
+                          {isMyPost ? (
+                            <a
+                              href={`tel:${post.authorPhone}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold shadow-xs transition-colors"
+                            >
+                              <Phone className="w-3.5 h-3.5 text-rose-500" />
+                              <span>{post.authorPhone}</span>
+                            </a>
+                          ) : (
+                            <div
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-bold border border-slate-200 dark:border-slate-700"
+                              title={
+                                lang === 'bn'
+                                  ? 'গোপনীয়তার জন্য নম্বর লুকানো আছে — ভেতরের SMS ব্যবহার করুন'
+                                  : 'Number hidden for privacy — use in-website SMS'
+                              }
+                            >
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>{maskPhone(post.authorPhone)}</span>
+                              <span className="text-[10px] font-semibold text-slate-400">
+                                {lang === 'bn' ? 'গোপন' : 'hidden'}
+                              </span>
+                            </div>
+                          )}
 
-                          <a
-                            href={`https://wa.me/${formatWaNumber(post.authorPhone)}?text=${encodeURIComponent(
-                              lang === 'bn'
-                                ? `আসসালামু আলাইকুম ${post.authorName}, রক্তসেতু পোস্ট বোর্ড থেকে ${post.bloodGroup} রক্তের বিষয়ে যোগাযোগ করছি।`
-                                : `Hello ${post.authorName}, contacting regarding your ${post.bloodGroup} blood post on RoktoSetu.`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors"
+                          {/* Report / safety */}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openReportDialog({
+                                targetType: 'feed',
+                                targetId: post.id,
+                                targetLabel: `${isNeed ? (lang === 'bn' ? 'রক্ত লাগবে' : 'Need blood') : lang === 'bn' ? 'রক্ত দিতে চাই' : 'Donate offer'} — ${post.authorName} (${post.bloodGroup})`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-300 text-xs font-bold border border-rose-200 dark:border-rose-900 transition-colors"
+                            title={lang === 'bn' ? 'প্রতারণা বা সমস্যা রিপোর্ট করুন' : 'Report a scam or problem'}
                           >
-                            <MessageCircle className="w-3.5 h-3.5" />
-                            <span>WhatsApp</span>
-                          </a>
-
-                          <a
-                            href={`sms:${post.authorPhone}`}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                            <span>{t('sendSms')}</span>
-                          </a>
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                            <span>{lang === 'bn' ? 'রিপোর্ট' : 'Report'}</span>
+                          </button>
                         </div>
+
+                        {/* Safety note */}
+                        {!isMyPost && (
+                          <p className="flex items-start gap-1.5 text-[11px] text-amber-700 dark:text-amber-400 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/50 rounded-lg px-2.5 py-1.5">
+                            <ShieldAlert className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                            <span>
+                              {lang === 'bn'
+                                ? 'সতর্কতা: কেউ রক্ত দেওয়ার জন্য আগে টাকা চাইলে কখনো টাকা পাঠাবেন না। শুধু ওয়েবসাইটের ভেতরের SMS-এ যোগাযোগ করুন।'
+                                : 'Warning: never send money if someone asks for payment before donating. Only contact through in-website SMS.'}
+                            </span>
+                          </p>
+                        )}
 
                         {/* Public Comments / Replies Section */}
                         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                          {post.comments.length > 0 && (
-                            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                              {post.comments.map(c => (
-                                <div
-                                  key={c.id}
-                                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs flex items-start justify-between gap-2"
-                                >
-                                  <div className="min-w-0">
-                                    <span className="font-bold text-slate-900 dark:text-white">
-                                      {c.authorName}
-                                    </span>{' '}
-                                    <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
-                                      ({c.authorMemberId} • {c.authorBloodGroup})
-                                    </span>
-                                    <p className="text-slate-700 dark:text-slate-300 mt-0.5">
+                          {/* Header with live count */}
+                          <div className="flex items-center gap-1.5">
+                            <MessageCircle className="w-3.5 h-3.5 text-slate-400" />
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                              {lang === 'bn' ? 'মন্তব্য ও সাড়া' : 'Comments & Replies'}
+                            </span>
+                            {post.comments.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                                {post.comments.length}
+                              </span>
+                            )}
+                          </div>
+
+                          {post.comments.length === 0 ? (
+                            <p className="text-[11px] italic text-slate-400 dark:text-slate-500">
+                              {lang === 'bn'
+                                ? 'এখনো কোনো মন্তব্য নেই — আপনিই প্রথম সাড়া দিন।'
+                                : 'No comments yet — be the first to reply.'}
+                            </p>
+                          ) : (
+                            <div className="max-h-52 overflow-y-auto pr-1.5 space-y-2.5">
+                              {[...post.comments].reverse().map(c => (
+                                <div key={c.id} className="flex items-start gap-2.5">
+                                  <div className="w-7 h-7 rounded-full bg-gradient-to-br from-rose-500 to-rose-600 text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0 shadow-sm">
+                                    {(c.authorName || '?').trim().charAt(0).toUpperCase()}
+                                  </div>
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5">
+                                      <span className="text-[12px] font-bold text-slate-900 dark:text-white">
+                                        {c.authorName}
+                                      </span>
+                                      {c.authorMemberId && (
+                                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                                          {c.authorMemberId}
+                                        </span>
+                                      )}
+                                      {c.authorBloodGroup && (
+                                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border border-rose-100 dark:border-rose-900">
+                                          {c.authorBloodGroup}
+                                        </span>
+                                      )}
+                                      {c.createdAt && (
+                                        <span className="text-[10px] text-slate-400 dark:text-slate-500 ml-auto whitespace-nowrap">
+                                          {timeAgo(c.createdAt)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <p className="text-[12px] text-slate-700 dark:text-slate-300 leading-relaxed mt-0.5 break-words">
                                       {c.text}
                                     </p>
                                   </div>

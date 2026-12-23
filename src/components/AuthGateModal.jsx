@@ -16,7 +16,11 @@ import {
   Moon,
   Eye,
   EyeOff,
-  CheckCircle2
+  CheckCircle2,
+  CreditCard,
+  Camera,
+  BadgeCheck,
+  Info
 } from 'lucide-react';
 
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -46,6 +50,11 @@ export const AuthGateModal = () => {
   const [upazila, setUpazila] = useState('Savar Thana Stand');
   const [joinAsDonor, setJoinAsDonor] = useState(true);
 
+  // Optional verification (any one of the two is enough)
+  const [nidNumber, setNidNumber] = useState('');
+  const [nidPhotoUrl, setNidPhotoUrl] = useState('');
+  const [donationProofUrl, setDonationProofUrl] = useState('');
+
   // Login fields
   const [loginPhone, setLoginPhone] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -74,6 +83,38 @@ export const AuthGateModal = () => {
   const currentDistrictObj = BANGLADESH_DISTRICTS.find(d => d.nameEn === district);
   const upazilas = currentDistrictObj ? currentDistrictObj.upazilas : [];
 
+  // Resizes and compresses an uploaded verification photo to a small data URL.
+  const handleVerificationPhoto = (e, setter) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg(lang === 'bn' ? 'শুধু ছবি ফাইল আপলোড করা যাবে (JPG/PNG)।' : 'Only image files can be uploaded.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 700;
+        let { width, height } = img;
+        if (width > height && width > maxDim) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else if (height >= width && height > maxDim) {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+        setter(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleRegister = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -91,6 +132,30 @@ export const AuthGateModal = () => {
       return;
     }
 
+    // NID verification: number + card photo must be given together, and the
+    // number must be a valid Bangladeshi NID format (10, 13 or 17 digits).
+    const trimmedNid = nidNumber.trim();
+    const wantsNid = Boolean(trimmedNid || nidPhotoUrl);
+    if (wantsNid) {
+      const validNidFormat = /^\d{10}$/.test(trimmedNid) || /^\d{13}$/.test(trimmedNid) || /^\d{17}$/.test(trimmedNid);
+      if (!validNidFormat) {
+        setErrorMsg(
+          lang === 'bn'
+            ? 'সঠিক NID নম্বর দিন — ১০, ১৩ অথবা ১৭ ডিজিটের হতে হবে।'
+            : 'Enter a valid NID number — it must be 10, 13 or 17 digits.'
+        );
+        return;
+      }
+      if (!nidPhotoUrl) {
+        setErrorMsg(
+          lang === 'bn'
+            ? 'NID নম্বরের সাথে NID কার্ডের স্পষ্ট ছবি আপলোড করা বাধ্যতামূলক।'
+            : 'You must also upload a clear photo of the NID card.'
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
     const res = await registerUser({
       name: name.trim(),
@@ -100,7 +165,10 @@ export const AuthGateModal = () => {
       bloodGroup,
       district,
       upazila,
-      joinAsDonor
+      joinAsDonor,
+      nidNumber: nidNumber.trim() || undefined,
+      nidPhotoUrl: nidPhotoUrl || undefined,
+      donationProofUrl: donationProofUrl || undefined
     });
     setSubmitting(false);
 
@@ -413,6 +481,131 @@ export const AuthGateModal = () => {
                         className="w-full pl-9 pr-3 py-2.5 text-base sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-none"
                       />
                     </div>
+                  </div>
+                </div>
+
+                {/* Optional verification — any one document is enough */}
+                <div className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/20 p-3.5 space-y-3">
+                  <div className="flex items-start gap-2">
+                    <BadgeCheck className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        {lang === 'bn' ? 'ঐচ্ছিক যাচাইকরণ (ভেরিফাইড ব্যাজ)' : 'Optional Verification (Verified Badge)'}
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed mt-0.5">
+                        {lang === 'bn'
+                          ? 'দুটির যেকোনো একটি পথ নিলেই হবে — (১) NID দিলে NID নম্বর ও NID কার্ডের স্পষ্ট ছবি দুটোই লাগবে, অথবা (২) আগে রক্তদানের প্রমাণ (রক্তদানের ছবি / হাসপাতালের ছবি)। না দিলেও আইডি তৈরি হবে, তবে ভেরিফাইড ব্যাজ পাবেন না।'
+                          : 'Choose either path — (1) NID: both the NID number and a clear NID card photo are required, or (2) a proof of previous donation (donation/hospital photo). It is optional; without it an unverified ID is still created.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {/* NID number */}
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        {lang === 'bn' ? 'জাতীয় পরিচয়পত্র (NID) নম্বর' : 'National ID (NID) Number'}
+                      </label>
+                      <div className="relative">
+                        <CreditCard className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={nidNumber}
+                          onChange={e => setNidNumber(e.target.value.replace(/[^0-9]/g, '').slice(0, 17))}
+                          placeholder={lang === 'bn' ? '১০ / ১৩ / ১৭ ডিজিটের NID নম্বর' : '10 / 13 / 17-digit NID number'}
+                          className="w-full pl-9 pr-3 py-2.5 text-base sm:text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {/* NID photo */}
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        {lang === 'bn' ? 'NID কার্ডের ছবি (বাধ্যতামূলক)' : 'NID Card Photo (required)'}
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <label className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 cursor-pointer text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-blue-400">
+                          <Camera className="w-4 h-4 text-blue-600" />
+                          <span>
+                            {nidPhotoUrl
+                              ? lang === 'bn'
+                                ? 'ছবি যুক্ত হয়েছে'
+                                : 'Photo added'
+                              : lang === 'bn'
+                              ? 'NID ছবি আপলোড'
+                              : 'Upload NID photo'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={e => handleVerificationPhoto(e, setNidPhotoUrl)}
+                          />
+                        </label>
+                        {nidPhotoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setNidPhotoUrl('')}
+                            className="px-2.5 py-2.5 rounded-xl text-[11px] font-bold text-rose-600 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900"
+                          >
+                            {lang === 'bn' ? 'মুছুন' : 'Remove'}
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[10px] text-amber-600 dark:text-amber-400 leading-snug">
+                        {lang === 'bn'
+                          ? 'শুধু NID কার্ডের সামনের দিকের স্পষ্ট ছবি দিন — সেলফি/অন্য কোনো ছবি দিলে অ্যাডমিন অনুমোদন করবে না।'
+                          : 'Upload only a clear photo of the NID card front — selfies or other photos will be rejected by the admin.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Donation proof */}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {lang === 'bn'
+                        ? 'আগে রক্তদানের প্রমাণ (রক্তদানের ছবি / হাসপাতালের ছবি)'
+                        : 'Proof of previous donation (donation / hospital photo)'}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <label className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 cursor-pointer text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-blue-400">
+                        <Camera className="w-4 h-4 text-blue-600" />
+                        <span>
+                          {donationProofUrl
+                            ? lang === 'bn'
+                              ? 'প্রমাণ যুক্ত হয়েছে'
+                              : 'Proof added'
+                            : lang === 'bn'
+                            ? 'রক্তদানের প্রমাণ আপলোড'
+                            : 'Upload donation proof'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={e => handleVerificationPhoto(e, setDonationProofUrl)}
+                        />
+                      </label>
+                      {donationProofUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setDonationProofUrl('')}
+                          className="px-2.5 py-2.5 rounded-xl text-[11px] font-bold text-rose-600 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900"
+                        >
+                          {lang === 'bn' ? 'মুছুন' : 'Remove'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-1.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                    <Info className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                    <span>
+                      {lang === 'bn'
+                        ? 'আপনার দেওয়া তথ্য শুধুমাত্র অ্যাডমিন যাচাইয়ের জন্য ব্যবহৃত হবে। অ্যাডমিন অনুমোদন করলে আপনার প্রোফাইলে ভেরিফাইড ব্যাজ যুক্ত হবে।'
+                        : 'Your documents are used only for admin review. Once approved, a verified badge is added to your profile.'}
+                    </span>
                   </div>
                 </div>
 

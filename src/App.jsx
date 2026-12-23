@@ -23,6 +23,7 @@ import { ToastBanner } from './components/ToastBanner';
 import { AuthGateModal } from './components/AuthGateModal';
 import { SmsInboxModal } from './components/SmsInboxModal';
 import { BloodFeedSection } from './components/BloodFeedSection';
+import { ReportToAdminModal } from './components/ReportToAdminModal';
 
 export default function App() {
   return (
@@ -67,6 +68,7 @@ export default function App() {
         {/* Mandatory Member Gate & Global Action Modals */}
         <AuthGateModal />
         <SmsInboxModal />
+        <ReportToAdminModal />
         <BloodRequestModal />
         <DonorRegistrationModal />
         <DonorDetailsModal />

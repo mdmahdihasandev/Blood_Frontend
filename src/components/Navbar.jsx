@@ -19,7 +19,10 @@ import {
   MessageSquareText,
   LogOut,
   ChevronDown,
-  UserCheck
+  UserCheck,
+  BadgeCheck,
+  ShieldAlert,
+  Flag
 } from 'lucide-react';
 
 export const Navbar = () => {
@@ -44,7 +47,9 @@ export const Navbar = () => {
     setIsQuizModalOpen,
     setIsCompatModalOpen,
     setIsAmbulanceModalOpen,
-    setIsSmsInboxOpen
+    setIsSmsInboxOpen,
+    openReportDialog,
+    openContactAdmin
   } = useApp();
 
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -353,6 +358,22 @@ export const Navbar = () => {
                       <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                         {t('memberIdLabel')}: <span className="font-bold text-rose-600 dark:text-rose-400">{currentUser.memberId}</span> · {currentUser.bloodGroup}
                       </p>
+                      {currentUser.verificationStatus === 'verified' ? (
+                        <span className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold border border-emerald-200 dark:border-emerald-900/60">
+                          <BadgeCheck className="w-3 h-3" />
+                          {lang === 'bn' ? 'ভেরিফাইড ডোনার' : 'Verified Donor'}
+                        </span>
+                      ) : currentUser.verificationStatus === 'pending' ? (
+                        <span className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 text-[10px] font-bold border border-amber-200 dark:border-amber-900/60">
+                          <ShieldAlert className="w-3 h-3" />
+                          {lang === 'bn' ? 'যাচাই প্রক্রিয়াধীন' : 'Verification pending'}
+                        </span>
+                      ) : (
+                        <span className="mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-bold border border-slate-200 dark:border-slate-700">
+                          <ShieldAlert className="w-3 h-3" />
+                          {lang === 'bn' ? 'অ-ভেরিফাইড' : 'Not verified'}
+                        </span>
+                      )}
                     </div>
 
                     <div className="p-1.5 space-y-0.5">
@@ -398,6 +419,30 @@ export const Navbar = () => {
                       >
                         <UserCheck className="w-4 h-4 text-emerald-600" />
                         <span>{t('becomeDonor')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAccountOpen(false);
+                          openReportDialog({ targetType: 'general', targetLabel: lang === 'bn' ? 'সাধারণ সমস্যা' : 'General issue' });
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <Flag className="w-4 h-4 text-rose-600" />
+                        <span>{lang === 'bn' ? 'অ্যাডমিনকে রিপোর্ট করুন' : 'Report to Admin'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAccountOpen(false);
+                          openContactAdmin();
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        <MessageSquareText className="w-4 h-4 text-amber-600" />
+                        <span>{lang === 'bn' ? 'অ্যাডমিনকে SMS পাঠান' : 'Message Admin'}</span>
                       </button>
                     </div>
 
@@ -521,6 +566,26 @@ export const Navbar = () => {
               >
                 <Ambulance className="w-4 h-4 text-rose-500 shrink-0" />
                 <span>{t('emergencyHotlines')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  if (currentUser) {
+                    openReportDialog({ targetType: 'general', targetLabel: lang === 'bn' ? 'সাধারণ সমস্যা' : 'General issue' });
+                  } else {
+                    setEditingDonor(null);
+                    setIsRegisterModalOpen(true);
+                  }
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70 text-left"
+              >
+                {currentUser ? (
+                  <Flag className="w-4 h-4 text-rose-500 shrink-0" />
+                ) : (
+                  <MessageSquareText className="w-4 h-4 text-rose-500 shrink-0" />
+                )}
+                <span>{currentUser ? (lang === 'bn' ? 'অ্যাডমিনকে রিপোর্ট করুন' : 'Report to Admin') : (lang === 'bn' ? 'সাইন ইন করে রিপোর্ট / SMS করুন' : 'Sign in to report / SMS')}</span>
               </button>
             </div>
 

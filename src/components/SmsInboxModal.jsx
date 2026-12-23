@@ -9,7 +9,9 @@ import {
   ArrowLeft,
   User,
   Droplets,
-  CheckCheck
+  CheckCheck,
+  Paperclip,
+  Pencil
 } from 'lucide-react';
 
 export const SmsInboxModal = () => {
@@ -24,11 +26,14 @@ export const SmsInboxModal = () => {
     setSmsComposeTarget,
     sendWebsiteSms,
     markSmsRead,
+    setPreviewDoc,
+    openContactAdmin,
     showToast
   } = useApp();
 
   const [selectedThreadKey, setSelectedThreadKey] = useState(null);
   const [draft, setDraft] = useState('');
+  const [attachment, setAttachment] = useState('');
   const [sending, setSending] = useState(false);
   const messagesEndRef = useRef(null);
 
@@ -176,14 +181,46 @@ export const SmsInboxModal = () => {
           `You can call me at ${currentUser.phone}.`
         ];
 
+  const handleAttachment = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast(lang === 'bn' ? 'শুধু ছবি ফাইল যুক্ত করা যাবে।' : 'Only image files are allowed.', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 900;
+        let { width, height } = img;
+        if (width > height && width > maxDim) {
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
+        } else if (height >= width && height > maxDim) {
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+        setAttachment(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSend = async (e) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text || !activeThread) return;
+    if ((!text && !attachment) || !activeThread) return;
 
     setSending(true);
     const res = await sendWebsiteSms({
       body: text,
+      attachmentUrl: attachment || undefined,
       requestId: activeThread.requestId,
       requestSummary: activeThread.requestSummary,
       recipientId: activeThread.peerId,
@@ -200,6 +237,7 @@ export const SmsInboxModal = () => {
     }
 
     setDraft('');
+    setAttachment('');
     setSmsComposeTarget(null);
   };
 
@@ -251,8 +289,19 @@ export const SmsInboxModal = () => {
               activeThread ? 'hidden md:flex' : 'flex'
             }`}
           >
-            <div className="p-3 border-b border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-              {lang === 'bn' ? `বার্তার তালিকা (${threads.length})` : `Conversations (${threads.length})`}
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                {lang === 'bn' ? `বার্তার তালিকা (${threads.length})` : `Conversations (${threads.length})`}
+              </span>
+              <button
+                type="button"
+                onClick={() => openContactAdmin()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shadow-xs transition-colors"
+                title={lang === 'bn' ? 'নতুন বার্তা লিখুন' : 'Start a new message'}
+              >
+                <Pencil className="w-3 h-3" />
+                <span>{lang === 'bn' ? 'নতুন বার্তা' : 'New'}</span>
+              </button>
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
@@ -337,9 +386,17 @@ export const SmsInboxModal = () => {
                 </p>
                 <p className="text-xs max-w-sm">
                   {lang === 'bn'
-                    ? 'রক্তদাতা বা রোগীর স্বজনকে সরাসরি ওয়েবসাইটেই SMS পাঠান এবং উত্তর পান।'
+                    ? 'রক্তদাতা বা রোগীর স্বজনকে সরাসরি ওয়েবসাইটেই SMS পাঠান এবং উত্তর পান।'
                     : 'Send and receive direct in-website SMS with donors and patient attendants.'}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => openContactAdmin()}
+                  className="mt-3 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition-colors"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'নতুন বার্তা লিখুন (অ্যাডমিন/সমন্বয় কেন্দ্র)' : 'Start a new message'}</span>
+                </button>
               </div>
             ) : (
               <>
@@ -433,6 +490,26 @@ export const SmsInboxModal = () => {
                               </div>
                             )}
                             <p className="whitespace-pre-wrap break-words">{msg.body}</p>
+                            {msg.attachmentUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewDoc({
+                                    url: msg.attachmentUrl,
+                                    donorName: msg.senderName,
+                                    docType: lang === 'bn' ? 'সংযুক্ত ছবি' : 'Attachment',
+                                    note: msg.requestSummary,
+                                  })
+                                }
+                                className="block mt-2"
+                              >
+                                <img
+                                  src={msg.attachmentUrl}
+                                  alt="attachment"
+                                  className="rounded-xl max-h-52 w-auto object-cover border border-black/10"
+                                />
+                              </button>
+                            )}
                             <div
                               className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
                                 isMine ? 'text-rose-100' : 'text-slate-400'
@@ -469,21 +546,45 @@ export const SmsInboxModal = () => {
                     ))}
                   </div>
 
+                  {attachment && (
+                    <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                      <img src={attachment} alt="attachment preview" className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700" />
+                      <span className="flex-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        {lang === 'bn' ? 'ছবি যুক্ত হয়েছে' : 'Photo attached'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAttachment('')}
+                        className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                        title={lang === 'bn' ? 'ছবি মুছুন' : 'Remove photo'}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
                   <form onSubmit={handleSend} className="flex items-center gap-2">
+                    <label
+                      className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-pointer flex-shrink-0"
+                      title={lang === 'bn' ? 'ছবি যুক্ত করুন (প্রমাণ)' : 'Attach a photo (proof)'}
+                    >
+                      <Paperclip className="w-4 h-4" />
+                      <input type="file" accept="image/*" className="hidden" onChange={handleAttachment} />
+                    </label>
                     <input
                       type="text"
                       value={draft}
                       onChange={e => setDraft(e.target.value)}
                       placeholder={
                         lang === 'bn'
-                          ? 'ওয়েবসাইটে SMS লিখুন (যেমন: আমি রক্ত দিতে চাই)...'
+                          ? 'ওয়েবসাইটে SMS লিখুন (যেমন: আমি রক্ত দিতে চাই)...'
                           : 'Type a website SMS (e.g. I want to donate blood)...'
                       }
                       className="flex-1 px-3.5 py-2.5 text-base sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-rose-500 focus:outline-none"
                     />
                     <button
                       type="submit"
-                      disabled={sending || !draft.trim()}
+                      disabled={sending || (!draft.trim() && !attachment)}
                       className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs sm:text-sm font-bold rounded-xl shadow-sm transition-colors flex-shrink-0"
                     >
                       <Send className="w-4 h-4" />

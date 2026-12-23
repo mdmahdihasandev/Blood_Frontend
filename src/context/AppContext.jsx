@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { translations } from '../utils/translations';
 import { playEmergencyChime } from '../utils/audioAlert';
-import { localApiRequest } from '../utils/localApi';
+import { localApiRequest, maskPhone } from '../utils/localApi';
 
 const AppContext = createContext(undefined);
 
@@ -33,6 +33,7 @@ export const AppProvider = ({ children }) => {
   const [feedPosts, setFeedPosts] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [messages, setMessages] = useState([]);
+  const [reports, setReports] = useState([]);
 
   // Filters
   const [selectedBloodGroup, setSelectedBloodGroup] = useState('all');
@@ -56,6 +57,7 @@ export const AppProvider = ({ children }) => {
   const [editingRequest, setEditingRequest] = useState(null);
   const [editingDonor, setEditingDonor] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
+  const [reportTarget, setReportTarget] = useState(null);
   const [toast, setToast] = useState(null);
 
   const currentUserRef = useRef(currentUser);
@@ -119,6 +121,20 @@ export const AppProvider = ({ children }) => {
       setFeedPosts(res.data.feedPosts || []);
       setNotifications(res.data.notifications || []);
       setMessages(res.data.messages || []);
+      setReports(res.data.reports || []);
+    }
+  }, [requestApi]);
+
+  const loadPublicBootstrap = useCallback(async () => {
+    const res = await requestApi('/api/public/bootstrap', { method: 'GET' });
+    if (res.ok) {
+      setDonors(res.data.donors || []);
+      setRequests(res.data.requests || []);
+      setFeedPosts(res.data.feedPosts || []);
+      if (!currentUserRef.current) {
+        setNotifications([]);
+        setMessages([]);
+      }
     }
   }, [requestApi]);
 
@@ -138,6 +154,7 @@ export const AppProvider = ({ children }) => {
           await loadBootstrap();
         } else {
           setCurrentUser(null);
+          await loadPublicBootstrap();
         }
       } catch {
         // offline or transient
@@ -148,7 +165,19 @@ export const AppProvider = ({ children }) => {
     return () => {
       active = false;
     };
-  }, [loadBootstrap, requestApi]);
+  }, [loadBootstrap, loadPublicBootstrap, requestApi]);
+
+  // Public lists stay in sync with dashboard edits for signed-in and anonymous
+  // visitors, while private notifications and messages remain personalized.
+  useEffect(() => {
+    const refresh = () => { void loadPublicBootstrap(); };
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [loadPublicBootstrap]);
 
   // Client-side expiry safety timer (matches the data layer's 15s prune)
   useEffect(() => {
@@ -217,9 +246,7 @@ export const AppProvider = ({ children }) => {
   const logoutUser = async () => {
     const res = await requestApi('/api/auth/logout', { method: 'POST' });
     setCurrentUser(null);
-    setDonors([]);
-    setRequests([]);
-    setFeedPosts([]);
+    await loadPublicBootstrap();
     setNotifications([]);
     setMessages([]);
   };
@@ -414,7 +441,7 @@ export const AppProvider = ({ children }) => {
       recipientId: req.requesterId || 'user-coordinator',
       recipientMemberId: req.requesterMemberId || 'RS-1000',
       recipientName: req.contactName,
-      recipientPhone: req.contactPhone1,
+      recipientPhone: isMyOwn ? req.contactPhone1 : maskPhone(req.contactPhone1),
       bloodGroup: req.bloodGroup,
     });
     setIsSmsInboxOpen(true);
@@ -491,7 +518,7 @@ export const AppProvider = ({ children }) => {
       recipientId: post.authorId || 'user-coordinator',
       recipientMemberId: post.authorMemberId || 'RS-1000',
       recipientName: post.authorName,
-      recipientPhone: post.authorPhone,
+      recipientPhone: isMyOwn ? post.authorPhone : maskPhone(post.authorPhone),
       bloodGroup: post.bloodGroup,
     });
     setIsSmsInboxOpen(true);
@@ -513,6 +540,76 @@ export const AppProvider = ({ children }) => {
       bloodGroup: donor.bloodGroup,
     });
     setIsSmsInboxOpen(true);
+  };
+
+  // Opens the site SMS composer aimed at the admin/coordinator, so any member
+  // can reach the admin directly about a problem.
+  const openContactAdmin = () => {
+    setSmsComposeTarget({
+      requestSummary: lang === 'bn' ? 'অ্যাডমিনের সাথে যোগাযোগ' : 'Contact admin',
+      postType: 'admin_contact',
+      recipientId: 'user-coordinator',
+      recipientMemberId: 'RS-1000',
+      recipientName: lang === 'bn' ? 'রক্তসেতু সমন্বয় কেন্দ্র (সাভার)' : 'RoktoSetu Coordinator',
+      recipientPhone: '01836104687',
+    });
+    setIsSmsInboxOpen(true);
+  };
+
+  // Opens the site SMS composer aimed at an arbitrary member/user.
+  const openSmsForUser = ({ id, memberId, name, phone, summary }) => {
+    setSmsComposeTarget({
+      requestSummary: summary || (lang === 'bn' ? 'সদস্যকে বার্তা' : 'Message a member'),
+      postType: 'direct_message',
+      recipientId: id || 'user-coordinator',
+      recipientMemberId: memberId || 'RS-1000',
+      recipientName: name,
+      recipientPhone: phone,
+    });
+    setIsSmsInboxOpen(true);
+  };
+
+  // Opens the global report dialog, pre-filled with whatever is being reported.
+  const openReportDialog = (target = {}) => {
+    setReportTarget({
+      targetType: target.targetType || 'general',
+      targetId: target.targetId,
+      targetLabel: target.targetLabel,
+    });
+  };
+
+  const submitReport = async (payload) => {
+    const res = await requestApi('/api/reports', {
+      method: 'POST',
+      body: JSON.stringify({ ...reportTarget, ...payload }),
+    });
+    if (res.ok && res.data.report) {
+      const created = res.data.report;
+      setReports(prev => (prev.some(r => r.id === created.id) ? prev : [created, ...prev]));
+      if (res.data.message) {
+        const sms = res.data.message;
+        setMessages(prev => (prev.some(m => m.id === sms.id) ? prev : [...prev, sms]));
+      }
+      return { ok: true };
+    }
+    return { ok: false, error: res.data.error || 'রিপোর্ট পাঠানো যায়নি।' };
+  };
+
+  const updateReportStatus = async (reportId, status, adminNote) => {
+    const res = await requestApi(`/api/reports/${reportId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, adminNote }),
+    });
+    if (res.ok && res.data.report) {
+      setReports(prev => prev.map(r => (r.id === reportId ? res.data.report : r)));
+      return { ok: true };
+    }
+    return { ok: false, error: res.data.error };
+  };
+
+  const deleteReport = async (reportId) => {
+    const res = await requestApi(`/api/reports/${reportId}`, { method: 'DELETE' });
+    if (res.ok) setReports(prev => prev.filter(r => r.id !== reportId));
   };
 
   const triggerSimulatedEmergencyAlert = () => {
@@ -609,6 +706,13 @@ export const AppProvider = ({ children }) => {
         unreadNotifCount,
         messages,
         unreadSmsCount,
+        reports,
+        submitReport,
+        updateReportStatus,
+        deleteReport,
+        openContactAdmin,
+        openSmsForUser,
+        openReportDialog,
         soundEnabled,
         toggleSound,
         selectedBloodGroup,
@@ -678,6 +782,8 @@ export const AppProvider = ({ children }) => {
         setEditingDonor,
         previewDoc,
         setPreviewDoc,
+        reportTarget,
+        setReportTarget,
         toast,
         showToast,
       }}

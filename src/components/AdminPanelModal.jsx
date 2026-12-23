@@ -14,7 +14,10 @@ import {
   Heart,
   FileText,
   Lock,
-  AlertTriangle
+  AlertTriangle,
+  Flag,
+  Phone,
+  MessageSquareText
 } from 'lucide-react';
 
 export const AdminPanelModal = () => {
@@ -35,6 +38,10 @@ export const AdminPanelModal = () => {
     updateRequestStatus,
     deleteRequest,
     sendAdminBroadcast,
+    reports,
+    updateReportStatus,
+    deleteReport,
+    openSmsForUser,
     setPreviewDoc,
     showToast
   } = useApp();
@@ -98,6 +105,7 @@ export const AdminPanelModal = () => {
   };
 
   const pendingDonors = donors.filter(d => d.verificationStatus === 'pending' || (d.documentUrl && d.verificationStatus !== 'verified'));
+  const openReports = (reports || []).filter(r => r.status === 'open');
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/80 backdrop-blur-sm overflow-y-auto">
@@ -250,6 +258,23 @@ export const AdminPanelModal = () => {
                 <Bell className="w-4 h-4 flex-shrink-0" />
                 <span>{t('tabBroadcast')}</span>
               </button>
+
+              <button
+                onClick={() => setActiveTab('reports')}
+                className={`py-3.5 px-3 sm:px-4 text-xs font-bold border-b-2 flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-colors ${
+                  activeTab === 'reports'
+                    ? 'border-rose-600 text-rose-600 dark:text-rose-400'
+                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                }`}
+              >
+                <Flag className="w-4 h-4 flex-shrink-0" />
+                <span>{lang === 'bn' ? 'রিপোর্ট / অভিযোগ' : 'Reports'}</span>
+                {openReports.length > 0 && (
+                  <span className="bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 px-1.5 py-0.5 rounded-full text-[10px]">
+                    {openReports.length}
+                  </span>
+                )}
+              </button>
             </div>
 
             {/* Tab Contents */}
@@ -296,11 +321,19 @@ export const AdminPanelModal = () => {
                               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                                 মোবাইল: {donor.phone} | ডকুমেন্ট: {donor.documentType?.toUpperCase() || 'NID'}
                               </p>
+                              {donor.nidNumber && (
+                                <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 mt-0.5">
+                                  NID নম্বর: <span className="font-mono">{donor.nidNumber}</span>
+                                </p>
+                              )}
                               {donor.documentNote && (
                                 <p className="text-[11px] text-blue-600 dark:text-blue-400 mt-1">
                                   নোট: {donor.documentNote}
                                 </p>
                               )}
+                              <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1">
+                                NID ছবির সাথে উপরের নম্বরটি মিলিয়ে দেখুন; ছবি NID কার্ড না হলে অনুমোদন দেবেন না।
+                              </p>
                             </div>
                           </div>
 
@@ -519,6 +552,175 @@ export const AdminPanelModal = () => {
                       <span>{t('sendBroadcast')}</span>
                     </button>
                   </form>
+                </div>
+              )}
+
+              {/* TAB 5: Abuse / Scam Reports */}
+              {activeTab === 'reports' && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      {lang === 'bn' ? 'ব্যবহারকারীদের রিপোর্ট ও অভিযোগ' : 'Member Reports & Complaints'}
+                    </h3>
+                    <span className="text-xs text-slate-500">
+                      {openReports.length} {lang === 'bn' ? 'টি অপেক্ষমান' : 'open'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-start gap-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-900/60">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                    <p className="text-[11px] text-slate-700 dark:text-slate-300 leading-relaxed">
+                      {lang === 'bn'
+                        ? 'প্রতারক বা খারাপ ব্যবহারকারীর বিরুদ্ধে সদস্যদের পাঠানো অভিযোগ এখানে দেখা যাবে। প্রমাণ ছবি দেখে যাচাই করুন এবং প্রয়োজনে রিপোর্টকারীর সাথে যোগাযোগ করুন।'
+                        : 'Review complaints sent by members about scammers or abusive users. Check the proof photo and contact the reporter if needed.'}
+                    </p>
+                  </div>
+
+                  {(reports || []).length === 0 ? (
+                    <div className="py-12 text-center bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+                      <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-2" />
+                      <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">
+                        {lang === 'bn' ? 'এখন পর্যন্ত কোনো রিপোর্ট নেই।' : 'No reports yet.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {[...(reports || [])]
+                        .sort((a, b) => (a.status === 'open' ? -1 : 1) - (b.status === 'open' ? -1 : 1))
+                        .map(report => (
+                          <div
+                            key={report.id}
+                            className={`p-4 rounded-xl border bg-white dark:bg-slate-850 flex flex-col gap-3 ${
+                              report.status === 'open'
+                                ? 'border-rose-200 dark:border-rose-900/60'
+                                : 'border-slate-200 dark:border-slate-800 opacity-90'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3 flex-wrap">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300">
+                                    {report.category}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                                      report.status === 'open'
+                                        ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                                        : report.status === 'resolved'
+                                        ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {report.status}
+                                  </span>
+                                  {report.targetLabel && (
+                                    <span className="text-[11px] text-slate-500 truncate max-w-[220px]">
+                                      • {report.targetLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
+                                  {lang === 'bn' ? 'রিপোর্টকারী:' : 'Reporter:'}{' '}
+                                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                    {report.reporterName} ({report.reporterMemberId})
+                                  </span>{' '}
+                                  • <span className="font-mono">{report.reporterPhone}</span>
+                                </p>
+                                {report.details && (
+                                  <p className="text-xs text-slate-700 dark:text-slate-300 mt-1.5 whitespace-pre-wrap">
+                                    {report.details}
+                                  </p>
+                                )}
+                                {report.adminNote && (
+                                  <p className="text-[11px] text-blue-600 dark:text-blue-400 mt-1.5">
+                                    {lang === 'bn' ? 'অ্যাডমিন নোট:' : 'Admin note:'} {report.adminNote}
+                                  </p>
+                                )}
+                              </div>
+
+                              {report.proofUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewDoc({
+                                      url: report.proofUrl,
+                                      donorName: report.reporterName,
+                                      docType: report.category,
+                                      note: lang === 'bn' ? 'রিপোর্টের প্রমাণ' : 'Report proof',
+                                    })
+                                  }
+                                  className="flex-shrink-0"
+                                  title={lang === 'bn' ? 'প্রমাণ দেখুন' : 'View proof'}
+                                >
+                                  <img
+                                    src={report.proofUrl}
+                                    alt="proof"
+                                    className="w-20 h-20 rounded-xl object-cover border border-slate-200 dark:border-slate-700"
+                                  />
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Actions */}
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <a
+                                href={`tel:${report.reporterPhone}`}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                                <span>{report.reporterPhone}</span>
+                              </a>
+                              <button
+                                onClick={() => {
+                                  openSmsForUser({
+                                    id: report.reporterId,
+                                    memberId: report.reporterMemberId,
+                                    name: report.reporterName,
+                                    phone: report.reporterPhone,
+                                    summary:
+                                      lang === 'bn' ? 'রিপোর্ট বিষয়ে যোগাযোগ' : 'About your report',
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300 text-blue-700"
+                                title={lang === 'bn' ? 'রিপোর্টকারীকে ওয়েবসাইট SMS পাঠান' : 'SMS the reporter'}
+                              >
+                                <MessageSquareText className="w-3.5 h-3.5" />
+                                <span>SMS</span>
+                              </button>
+
+                              {report.status !== 'resolved' && (
+                                <button
+                                  onClick={() => {
+                                    updateReportStatus(report.id, 'resolved');
+                                    showToast(lang === 'bn' ? 'রিপোর্ট সমাধান হিসেবে চিহ্নিত হয়েছে।' : 'Report marked resolved.');
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>{lang === 'bn' ? 'সমাধান' : 'Resolve'}</span>
+                                </button>
+                              )}
+                              {report.status !== 'dismissed' && (
+                                <button
+                                  onClick={() => updateReportStatus(report.id, 'dismissed')}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                                >
+                                  <XCircle className="w-3.5 h-3.5 text-rose-500" />
+                                  <span>{lang === 'bn' ? 'বাতিল' : 'Dismiss'}</span>
+                                </button>
+                              )}
+                              <button
+                                onClick={() => deleteReport(report.id)}
+                                className="p-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 rounded-lg"
+                                title={lang === 'bn' ? 'রিপোর্ট মুছুন' : 'Delete report'}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
